@@ -9839,7 +9839,8 @@ pub fn run() {
             start_storage_watcher(handle.clone());
             #[cfg(windows)]
             win_start_single_instance_wake_listener(handle.clone());
-            updater::start_background_update_checker(handle.clone());
+            // Disabled in Mashu custom build to prevent upstream auto-updates from overwriting Mashu.
+            // updater::start_background_update_checker(handle.clone());
             std::thread::spawn(|| {
                 companion_hooks::repair_legacy_companion_hooks_on_startup();
             });

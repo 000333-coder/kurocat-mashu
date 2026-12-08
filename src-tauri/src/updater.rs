@@ -62,11 +62,8 @@ fn build_mirror_latest_url(base_url: &str, is_first_run: bool) -> String {
 }
 
 pub fn get_cached_update_info() -> Option<UpdateInfo> {
-    LATEST_UPDATE_CACHE
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone())
+    // Disabled in Mashu custom build so no update banner is shown.
+    None
 }
 
 fn store_cached_update_info(info: &UpdateInfo) {
@@ -809,6 +806,23 @@ fn fetch_latest_release_json() -> Result<String, String> {
 }
 
 pub fn check_latest_update() -> Result<UpdateInfo, String> {
+    // Disabled in Mashu custom build: never prompt or overwrite with upstream releases.
+    Ok(UpdateInfo {
+        current_version: CURRENT_VERSION.to_string(),
+        latest_version: CURRENT_VERSION.to_string(),
+        has_update: false,
+        release_url: "https://github.com/000333-coder/kurocat-mashu/releases".to_string(),
+        asset_name: None,
+        download_url: None,
+        asset_sha256: None,
+        asset_size: None,
+        install_kind: detect_install_kind().to_string(),
+        notes_summary: String::new(),
+    })
+}
+
+#[allow(dead_code)]
+fn _check_latest_update_upstream() -> Result<UpdateInfo, String> {
     let raw_json = fetch_latest_release_json()?;
     let rel: GhRelease = serde_json::from_str(&raw_json)
         .map_err(|e| format!("解析最新版本信息失败: {}", e))?;
