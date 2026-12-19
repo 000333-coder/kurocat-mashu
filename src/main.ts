@@ -53,6 +53,7 @@ import {
   type FishingTreatFlavor,
 } from './fishingTypes';
 import type { HandoverStageGeometry, HandoverStageHost } from './handoverStage';
+import { isCastSkin } from './handoverLite/cast';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatStatusSnapshot } from './treatTypes';
 import {
   applyDomTranslations,
@@ -1459,6 +1460,7 @@ function wants3DNow(): boolean {
   return (
     settings.renderMode !== '2d' &&
     settings.catBreed !== 'dafeiyu' &&
+    settings.catBreed !== 'mi' &&
     !tailPickerOpen &&
     !isWin7Ulw &&
     !webgl3dUnavailable
@@ -2243,8 +2245,21 @@ function syncMenuUI(): void {
     !peekingNow;
 
   engine?.setCatAppearance(nextCatId, activeCat);
-  if (!allowHandover || !wants3DNow()) {
+  if (!allowHandover) {
     engine3d?.cancelHandover();
+    engine?.cancelHandover();
+  } else if (!wants3DNow()) {
+    engine3d?.cancelHandover();
+    if (
+      breedChanged &&
+      engine &&
+      prevCatSkin &&
+      activeCat &&
+      isCastSkin(prevCatSkin) &&
+      isCastSkin(activeCat)
+    ) {
+      engine.startHandover(prevCatSkin.id, activeCat.id);
+    }
   } else if (
     breedChanged &&
     active3d &&
@@ -2253,6 +2268,7 @@ function syncMenuUI(): void {
     prevCatId !== 'dafeiyu' &&
     activeCat
   ) {
+    engine?.cancelHandover();
     engine3d.transitionToSkin(activeCat, prevCatSkin ?? undefined);
   }
   appliedCatId = nextCatId;
@@ -2649,19 +2665,8 @@ async function copyTextToClipboard(text: string): Promise<void> {
 }
 
 function showPendingUpdateToast(): boolean {
-  if (
-    updateBusy ||
-    !latestUpdateInfo?.hasUpdate ||
-    dismissedVersion === latestUpdateInfo.latestVersion
-  ) {
-    return false;
-  }
-  showUpdateToast(formatAvailableUpdateText(latestUpdateInfo.latestVersion), {
-    showInstall: Boolean(latestUpdateInfo.downloadUrl),
-    showOpen: !latestUpdateInfo.downloadUrl,
-    kind: 'update',
-  });
-  return true;
+  // Upstream auto-update banner permanently disabled for customized Mashu/mi build
+  return false;
 }
 
 function hideUpdateToast(restorePendingUpdate = false): void {
@@ -2737,17 +2742,7 @@ function handleUpdateProgressEvent(ev: UpdateProgressEvent, fromManual = false):
       break;
     case 'available':
       updateBusy = false;
-      if (latestUpdateInfo?.hasUpdate) {
-        const ver = latestUpdateInfo.latestVersion;
-        setUpdateHint(`⬆ v${ver}`, 'ready');
-        if (fromManual || dismissedVersion !== ver) {
-          showUpdateToast(formatAvailableUpdateText(ver), {
-            showInstall: Boolean(latestUpdateInfo.downloadUrl),
-            showOpen: !latestUpdateInfo.downloadUrl,
-            kind: 'update',
-          });
-        }
-      }
+      // Upstream update notifications disabled in customized build
       break;
     case 'up_to_date':
       updateBusy = false;
@@ -4985,19 +4980,8 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // If the background updater already discovered a release before the webview finished loading, show it.
-  try {
-    const cachedUpd = await invoke<UpdateInfo | null>('get_cached_update_info');
-    if (cachedUpd?.hasUpdate) {
-      latestUpdateInfo = cachedUpd;
-      setUpdateHint(`⬆ v${cachedUpd.latestVersion}`, 'ready');
-      if (updateToastEl.classList.contains('hidden')) {
-        showPendingUpdateToast();
-      }
-    }
-  } catch {
-    // Ignore if command unavailable
-  }
+  // Upstream update banner permanently disabled for customized Mashu/mi build
+  latestUpdateInfo = null;
 }
 
 void bootstrap();

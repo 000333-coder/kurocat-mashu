@@ -1967,7 +1967,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "switch_cat",
-            "description": "Switch the active skin displayed on the user's desktop by ID (e.g. 'black', 'ragdoll', 'orange-tabby', 'calico', 'tuxedo', 'siamese', 'mashu', 'dafeiyu', or any custom ID).",
+            "description": "Switch the active skin displayed on the user's desktop by ID (e.g. 'black', 'ragdoll', 'orange-tabby', 'calico', 'tuxedo', 'siamese', 'mashu', 'mi', 'dafeiyu', or any custom ID).",
             "inputSchema": {
                 "type": "object",
                 "required": ["id"],

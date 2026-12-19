@@ -4,6 +4,36 @@ import { prepareSeat } from './seated';
 import { prepareAccessories, type AccessoryHead, type CastAccessorySettings } from './accessories';
 import { loadHandoverImage, revokeObjectUrlSafe } from './imageLoader';
 import { isPooledCanvas, releaseCanvasPool } from './canvasPool.js';
+import miIdlePortraitUrl from '../assets/mi/idle.webp';
+
+let sharedMiPortrait: HTMLImageElement | null = null;
+let sharedMiPortraitPromise: Promise<HTMLImageElement | null> | null = null;
+function ensureMiHandoverPortrait(): HTMLImageElement {
+  if (!sharedMiPortrait) {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = miIdlePortraitUrl;
+    sharedMiPortrait = img;
+  }
+  return sharedMiPortrait;
+}
+function ensureMiHandoverPortraitReady(): Promise<HTMLImageElement | null> {
+  if (sharedMiPortrait && sharedMiPortrait.complete && sharedMiPortrait.naturalWidth > 0) {
+    return Promise.resolve(sharedMiPortrait);
+  }
+  if (!sharedMiPortraitPromise) {
+    const img = ensureMiHandoverPortrait();
+    sharedMiPortraitPromise = new Promise((resolve) => {
+      if (img.complete && img.naturalWidth > 0) {
+        resolve(img);
+        return;
+      }
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+    });
+  }
+  return sharedMiPortraitPromise;
+}
 
 export class HandoverCancelledError extends Error {
   constructor() {
@@ -522,11 +552,15 @@ export async function prepareActorScene(
     throw new HandoverCancelledError();
   }
 
+  const coatFrom: CastId = from === 'mi' ? 'mashu' : from;
+  const coatTo: CastId = to === 'mi' ? 'mashu' : to;
+  const miReadyPromise = from === 'mi' || to === 'mi' ? ensureMiHandoverPortraitReady() : null;
+
   activeScenes++;
-  pinKey(pinnedResidents, from);
-  pinKey(pinnedGuests, to);
-  pinKey(pinnedSeats, from);
-  pinKey(pinnedSeats, to);
+  pinKey(pinnedResidents, coatFrom);
+  pinKey(pinnedGuests, coatTo);
+  pinKey(pinnedSeats, coatFrom);
+  pinKey(pinnedSeats, coatTo);
   let released = false;
 
   let drawResidentPose: DrawActorFn | undefined;
@@ -534,23 +568,23 @@ export async function prepareActorScene(
   let opening: PreparedSeat;
 
   const releasePins = () => {
-    unpinKey(pinnedResidents, from);
-    unpinKey(pinnedGuests, to);
-    unpinKey(pinnedSeats, from);
-    unpinKey(pinnedSeats, to);
+    unpinKey(pinnedResidents, coatFrom);
+    unpinKey(pinnedGuests, coatTo);
+    unpinKey(pinnedSeats, coatFrom);
+    unpinKey(pinnedSeats, coatTo);
     // Do not retain half-baked progressive actors in warm cache if a switch was cancelled early;
     // disposing them immediately releases their transient WebP sources and guarantees seat safety.
-    if (drawResidentPose?.isComplete?.() === false && (pinnedResidents.get(from) ?? 0) === 0) {
-      const cached = warmResidents.get(from);
+    if (drawResidentPose?.isComplete?.() === false && (pinnedResidents.get(coatFrom) ?? 0) === 0) {
+      const cached = warmResidents.get(coatFrom);
       if (cached) {
-        warmResidents.delete(from);
+        warmResidents.delete(coatFrom);
         disposeActorPromise(cached);
       }
     }
-    if (drawGuest?.isComplete?.() === false && (pinnedGuests.get(to) ?? 0) === 0) {
-      const cached = warmGuests.get(to);
+    if (drawGuest?.isComplete?.() === false && (pinnedGuests.get(coatTo) ?? 0) === 0) {
+      const cached = warmGuests.get(coatTo);
       if (cached) {
-        warmGuests.delete(to);
+        warmGuests.delete(coatTo);
         disposeActorPromise(cached);
       }
     }
@@ -571,22 +605,23 @@ export async function prepareActorScene(
     return gear && (gear.headphones || gear.collar !== 'none') ? gear : undefined;
   }
   try {
-    const keepSeats = new Set<CastId>([from, to]);
+    const keepSeats = new Set<CastId>([coatFrom, coatTo]);
     // Prepare seats first into their dedicated 0/1 pool slots so resident & guest can read them safely.
-    const fromSeat = await getSharedSeat(from, keepSeats);
+    const fromSeat = await getSharedSeat(coatFrom, keepSeats);
     if (isCancelled?.()) throw new HandoverCancelledError();
-    const toSeat = from === to ? fromSeat : await getSharedSeat(to, keepSeats);
+    const toSeat = coatFrom === coatTo ? fromSeat : await getSharedSeat(coatTo, keepSeats);
     if (isCancelled?.()) throw new HandoverCancelledError();
     opening = fromSeat;
 
     const gearNow = activeGear();
     [drawResidentPose, drawGuest] = await Promise.all([
-      getSharedResident(from, fromSeat, isCancelled),
-      getSharedGuest(to, toSeat, isCancelled),
+      getSharedResident(coatFrom, fromSeat, isCancelled),
+      getSharedGuest(coatTo, toSeat, isCancelled),
       gearNow ? loadSharedGear() : undefined,
+      miReadyPromise ?? undefined,
     ]);
     if (isCancelled?.()) throw new HandoverCancelledError();
-    pruneUnusedSharedImages(from, to, Boolean(gearNow));
+    pruneUnusedSharedImages(coatFrom, coatTo, Boolean(gearNow));
     schedulePostPrepareTrim();
   } catch (err) {
     activeScenes = Math.max(0, activeScenes - 1);
@@ -709,17 +744,43 @@ export async function prepareActorScene(
     ctx.restore();
   }
 
+  function drawMiHandoverPortrait(ctx: CanvasRenderingContext2D, head: AccessoryHead): void {
+    const img = ensureMiHandoverPortrait();
+    if (!img.complete || img.naturalWidth === 0) {
+      drawMashuHandoverToast(ctx, head, false);
+      return;
+    }
+    const sc = head.width / 281.47;
+    if (!(sc > 0.05)) return;
+    // head.yaw is in DEGREES (matching drawMashuHandoverToast!)
+    const yawRad = (head.yaw * Math.PI) / 180;
+    const xCompress = Math.max(0.74, Math.cos(yawRad * 0.72));
+    // Crop top 75% of idle.webp (ears + photorealistic silver tabby head + full plush toast collar)
+    const sw = img.naturalWidth;
+    const sh = Math.round(img.naturalHeight * 0.75);
+    const baseW = head.width * 1.94;
+    const drawW = baseW * xCompress;
+    const drawH = baseW * (sh / sw);
+
+    ctx.save();
+    ctx.translate(head.x - Math.sin(yawRad) * 14 * sc, head.y + 18 * sc);
+    ctx.rotate(yawRad * 0.12);
+    ctx.drawImage(img, 0, 0, sw, sh, -drawW * 0.5, -drawH * 0.44, drawW, drawH);
+    ctx.restore();
+  }
+
   function paintActor(
     ctx: CanvasRenderingContext2D,
     time: number,
     draw: DrawActorFn,
     gear?: CastAccessorySettings,
     isMashu = false,
+    isMi = false,
   ) {
     ctx.save();
     const paintGear = warmGear;
     const hasGear = Boolean(paintGear && gear);
-    if (hasGear || isMashu) {
+    if (hasGear || isMashu || isMi) {
       const behind =
         (hasGear && gear!.headphones) || isMashu
           ? (head: AccessoryHead) => {
@@ -729,7 +790,8 @@ export async function prepareActorScene(
           : undefined;
       const head = draw(ctx, time, behind)?.head;
       if (head) {
-        if (isMashu) drawMashuHandoverToast(ctx, head, false);
+        if (isMi) drawMiHandoverPortrait(ctx, head);
+        else if (isMashu) drawMashuHandoverToast(ctx, head, false);
         if (hasGear) paintGear!(ctx, head, gear!);
       }
     } else {
@@ -745,8 +807,8 @@ export async function prepareActorScene(
       const gear = activeGear();
       // Auto headphones may turn on after the bare actors have started moving.
       if (gear && !warmGearReady) void loadSharedGear().catch(() => {});
-      paintActor(ctx, seconds, drawResident, gear, from === 'mashu');
-      paintActor(ctx, seconds, guestDraw, gear, to === 'mashu');
+      paintActor(ctx, seconds, drawResident, gear, from === 'mashu', from === 'mi');
+      paintActor(ctx, seconds, guestDraw, gear, to === 'mashu', to === 'mi');
     },
     pumpWarmup(budgetMs: number) {
       if (released) return;

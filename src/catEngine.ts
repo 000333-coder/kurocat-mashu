@@ -22,6 +22,10 @@ import { catAudio, sampleTailYowlMouth } from './audio';
 import { t } from './i18n';
 import { resolveCustomSkin, type CatSkinConfig, type ResolvedSkin } from './catSkins';
 import { DaFeiYuRenderer, type DaFeiYuLayout } from './dafeiyuRenderer';
+import { MiRenderer } from './miRenderer';
+import { castContact, castDuration, type CastId } from './handoverLite/cast';
+import type { ActorScene } from './handoverLite/scene';
+import siameseYowl from './handoverLite/yowl.json';
 import { GAMEPAD_BTN, type GamepadInputState } from './gamepadTypes';
 import type { PetInteractionEvent, PetTapZone } from './petInteraction';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
@@ -398,6 +402,19 @@ export class KuroCatEngine {
   private embedded = false;
   private allowDeepSleepFreeze = true;
   private dafeiyu = new DaFeiYuRenderer();
+  private miRenderer = new MiRenderer();
+  private handover2d: {
+    scene: ActorScene | null;
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    from: CastId;
+    to: CastId;
+    startedAt: number;
+    prevSec: number;
+    yowled: boolean;
+    ready: boolean;
+    cancelled: boolean;
+  } | null = null;
   private readonly nameTag2d = new CatNameTag2D();
   private catTail = {
     heldVks: new Set<number>(),
@@ -1775,9 +1792,15 @@ export class KuroCatEngine {
     if (breedId !== 'dafeiyu' && this.catBreed === 'dafeiyu') {
       this.dafeiyu.releaseSprites();
     }
+    if (breedId !== 'mi' && this.customSkin?.id === 'mi') {
+      this.miRenderer.releaseSprites();
+    }
     const resolved = this.resolveAppearance(breedId, skin);
     this.catBreed = resolved.breed;
     this.customSkin = resolved.customSkin;
+    if (resolved.customSkin?.id === 'mi') {
+      this.miRenderer.ensureSprites();
+    }
     if (resolved.breed === 'dafeiyu') {
       catAudio.setPurrIntensity(0);
       if (this.treatActive) {
@@ -2410,8 +2433,83 @@ export class KuroCatEngine {
     }
   }
 
+  public isHandoverActive(): boolean {
+    return this.handover2d !== null;
+  }
+
+  public cancelHandover(): void {
+    const h = this.handover2d;
+    if (!h) return;
+    h.cancelled = true;
+    this.handover2d = null;
+    try {
+      h.scene?.dispose();
+    } catch {
+      // ignore disposal errors
+    }
+    h.canvas.width = 1;
+    h.canvas.height = 1;
+  }
+
+  public startHandover(from: CastId, to: CastId): void {
+    if (from === to) {
+      this.cancelHandover();
+      return;
+    }
+    this.cancelHandover();
+    const offscreen = document.createElement('canvas');
+    offscreen.width = 1024;
+    offscreen.height = 395;
+    const octx = offscreen.getContext('2d');
+    if (!octx) return;
+
+    const state = {
+      scene: null as ActorScene | null,
+      canvas: offscreen,
+      ctx: octx,
+      from,
+      to,
+      startedAt: performance.now(),
+      prevSec: 0,
+      yowled: false,
+      ready: false,
+      cancelled: false,
+    };
+    this.handover2d = state;
+    this.wakeAction();
+
+    void import('./handoverLite/scene')
+      .then(async ({ prepareActorScene }) => {
+        if (state.cancelled || this.handover2d !== state) return;
+        const scene = await prepareActorScene(
+          from,
+          to,
+          () => ({
+            headphones: this.headphonesOn,
+            collar: 'none',
+          }),
+          () => state.cancelled || this.handover2d !== state,
+        );
+        if (state.cancelled || this.handover2d !== state) {
+          scene.dispose();
+          return;
+        }
+        state.scene = scene;
+        state.startedAt = performance.now();
+        state.ready = true;
+        this.wakeAction();
+      })
+      .catch(() => {
+        if (this.handover2d === state) {
+          this.cancelHandover();
+        }
+      });
+  }
+
   public releaseCachedResources(): void {
+    this.cancelHandover();
     this.dafeiyu.releaseSprites();
+    this.miRenderer.releaseSprites();
     if (this.kbCacheCanvas) {
       this.kbCacheCanvas.width = 0;
       this.kbCacheCanvas.height = 0;
@@ -2538,6 +2636,7 @@ export class KuroCatEngine {
       this.tailGlanceAmount > 0.02 ||
       this.tailYowlAmount > 0.02 ||
       this.treatActive ||
+      Boolean(this.handover2d) ||
       Boolean(this.fishing2dHook) ||
       this.treatPopScale > 0.01 ||
       this.treatBlissAmt > 0.01 ||
@@ -5469,6 +5568,43 @@ export class KuroCatEngine {
       ctx.translate(-pivotX, -pivotY);
     }
 
+    // Layer 2–4: If a 2D handover animation is actively playing (e.g. switching into mi),
+    // paint the synchronized handover actors seamlessly behind the desk instead of static seated cat!
+    const h = this.handover2d;
+    if (h?.ready && h.scene && !fishingRc && peekP < 0.05) {
+      const scene = h.scene;
+      const sec = (performance.now() - h.startedAt) / 1000;
+      if (sec >= castDuration) {
+        this.cancelHandover();
+      } else {
+        scene.pumpWarmup?.(2);
+        const sx = h.canvas.width / 1536;
+        const sy = h.canvas.height / 592;
+        h.ctx.setTransform(sx, 0, 0, sy, 0, 0);
+        h.ctx.clearRect(0, 0, 1536, 592);
+        scene.paintCats(h.ctx, sec);
+        if (!h.yowled && h.prevSec >= castContact && sec >= siameseYowl.cueSeconds) {
+          h.yowled = true;
+          catAudio.playHandoverSquabble('cat', 'cat', 'short');
+        }
+        h.prevSec = sec;
+
+        const scale = this.catHeight / 362;
+        const drawW = 1536 * scale;
+        const drawH = 592 * scale;
+        const dx = this.catCenterX - 502.57 * scale;
+        const dy = this.catBaseY + 12 - 560 * scale;
+        ctx.drawImage(h.canvas, dx, dy, drawW, drawH);
+        ctx.restore();
+        if (this.showKeyBubbles && !this.privacyMode && !this.gamepadActive) {
+          this.drawKeyBubbles(ctx);
+          this.drawMouseBadges(ctx);
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
     // Layer 2: Plush cat tail (tucks away cleanly when peeking from edge!)
     if (peekP < 0.55) {
       ctx.save();
@@ -5944,6 +6080,23 @@ export class KuroCatEngine {
       }
     }
 
+    if (this.customSkin?.id === 'mi') {
+      this.miRenderer.drawTail(ctx, {
+        startX,
+        startY,
+        cp1X,
+        cp1Y,
+        cp2X,
+        cp2Y,
+        endX,
+        endY,
+        tipSquash,
+        chromaKeyBg: Boolean(this.chromaKeyBg),
+      });
+      ctx.restore();
+      return;
+    }
+
     if (this.customSkin) {
       const s = this.customSkin;
       const tailW = s.tailFluffy ? 20.0 : 16.0;
@@ -6120,6 +6273,52 @@ export class KuroCatEngine {
   }
 
   private drawCatBody(ctx: CanvasRenderingContext2D, breath: number, purrShift: number): void {
+    if (this.customSkin?.id === 'mi') {
+      const headCenter = this.spinePoint(0.24, breath);
+      const baseSp = this.spinePoint(1.0, breath);
+      const act = this.idleAct;
+      const actU = act ? Math.max(0, Math.min(1, (performance.now() - act.t0) / act.dur)) : 0;
+      const slowBlinkVal = act && act.kind === 'slowBlink' ? Math.sin(actU * Math.PI) : 0;
+      const blinkVal = Math.max(
+        this.isBlinking ? 1 - Math.abs(this.blinkProgress - 1) : 0,
+        slowBlinkVal,
+      );
+      const mouthOpen = Math.max(
+        this.treatLickAmt * (0.45 + 0.55 * Math.max(0, Math.sin(this.treatLickPhase))),
+        this.yawnAmount,
+        this.tailYowlAmount,
+      );
+      this.miRenderer.drawBody(ctx, {
+        hcx: headCenter.x + purrShift,
+        hcy: headCenter.y,
+        baseX: baseSp.x + purrShift,
+        baseY: baseSp.y,
+        catHeight: this.catHeight,
+        headTilt: this.headTilt,
+        faceTurnX: this.faceTurnX,
+        squash: this.squashSpring.x,
+        breath,
+        eyeLookX: this.eyeLookX,
+        eyeLookY: this.eyeLookY,
+        blinkAmount: blinkVal,
+        squintAmount: this.squintAmount,
+        sleepAmount: this.sleepAmount,
+        chinAmount: this.chinAmount,
+        dizzyAmount: this.dizzyAmount,
+        scruffAmount: this.scruffAmount,
+        scruffSwing: this.scruffSwing,
+        typingEnergy: this.typingEnergy,
+        treatActive: this.treatActive,
+        mouthOpen,
+        privacyMode: this.privacyMode,
+        curiousAmount: this.curiousAmount,
+        peekAmount: this.peekAmount,
+        chromaKeyBg: Boolean(this.chromaKeyBg),
+        drawHeadphonesBack: () => this.drawHeadphonesBack(ctx),
+        drawHeadphonesFront: () => this.drawHeadphonesFront(ctx),
+      });
+      return;
+    }
     if (this.customSkin) {
       this.drawCustomCatBody(ctx, this.customSkin, breath, purrShift);
       return;
@@ -8266,6 +8465,11 @@ export class KuroCatEngine {
     const pawRx = 14.8 * (1 + squash * 0.14);
     const pawRy = 12.0 * (1 - squash * 0.12);
 
+    if (this.customSkin?.id === 'mi') {
+      this.miRenderer.drawArm(ctx, side, sx, sy, px, py, squash, isSmear);
+      return;
+    }
+
     if (this.customSkin) {
       this.drawCustomPlumpArm(ctx, this.customSkin, side, sx, sy, px, py, squash, withCrease, isSmear);
       return;
@@ -8480,6 +8684,14 @@ export class KuroCatEngine {
     const elbowX = sh.x + sign * 8;
     const elbowY = cp.y + 8;
 
+    if (this.customSkin?.id === 'mi') {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      this.miRenderer.drawArm(ctx, paw.side, sh.x, sh.y, cp.x, cp.y, 0.1, false);
+      ctx.restore();
+      return;
+    }
+
     if (this.customSkin) {
       this.drawCustomBentArm(ctx, this.customSkin, paw, breath, alpha);
       return;
@@ -8561,7 +8773,9 @@ export class KuroCatEngine {
         const innerTopX = topSp.x + sign * 6.5;
         const innerBotX = botSp.x + sign * 9.5;
 
-        if (this.customSkin) {
+        if (this.customSkin?.id === 'mi') {
+          this.miRenderer.drawIdleSeatedPaw(ctx, paw.side, topSp.x, topSp.y, botSp.x, botSp.y);
+        } else if (this.customSkin) {
           this.drawCustomIdleLegDetails(ctx, this.customSkin, paw, topSp, midSp, botSp, sign, outerTopX, outerBotX, innerTopX, innerBotX);
         } else {
           // Signature warm taupe-brown oval leg patch on viewer's RIGHT seated front leg (1:1 match to user's real Ragdoll!)
@@ -8664,6 +8878,10 @@ export class KuroCatEngine {
 
   /** Crisp plush paw dome + cute curved toe-clefts when covering eyes in Privacy Mode (high contrast on both Black & Light coats!). */
   private drawPrivacyPawCap(ctx: CanvasRenderingContext2D, paw: PawState, px: number, py: number): void {
+    if (this.customSkin?.id === 'mi') {
+      this.miRenderer.drawPrivacyPawCap(ctx, paw.side, px, py);
+      return;
+    }
     const sign = paw.side === 'left' ? -1 : 1;
     const isRagdoll = this.catBreed === 'ragdoll';
     const fill = this.customSkin ? this.customSkin.pawColor : isRagdoll ? '#fcfaf4' : '#141314';
@@ -8757,6 +8975,11 @@ export class KuroCatEngine {
       const bob = Math.sin(this.elapsed * 2.4 + (side < 0 ? 0 : Math.PI)) * 1.1;
       const py = midY + (side < 0 ? -53 : 63) + bob;
       const anchorX = edgeX - dir * slide;
+
+      if (this.customSkin?.id === 'mi') {
+        this.miRenderer.drawEdgePeekPaw(ctx, anchorX, py, dir, side);
+        continue;
+      }
 
       ctx.save();
       ctx.translate(anchorX, py);

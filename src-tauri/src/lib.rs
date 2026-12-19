@@ -7663,7 +7663,7 @@ fn start_hit_test_loop(
                             "locked" => "locked",
                             _ => "off",
                         };
-                        let use_2d = s.render_mode == "2d" || s.cat_breed == "dafeiyu";
+                        let use_2d = s.render_mode == "2d" || s.cat_breed == "dafeiyu" || s.cat_breed == "mi";
                         (
                             s.click_through_locked,
                             hf_mode,
@@ -7879,7 +7879,7 @@ fn start_hit_test_loop(
                     "locked" => "locked",
                     _ => "off",
                 };
-                let use_2d = is_win7_ulw || s.render_mode == "2d" || s.cat_breed == "dafeiyu";
+                let use_2d = is_win7_ulw || s.render_mode == "2d" || s.cat_breed == "dafeiyu" || s.cat_breed == "mi";
                 (
                     s.click_through_locked,
                     hf_mode,

@@ -333,6 +333,7 @@ pub fn default_cat_tag_name_for_locale(cat_id: &str, locale: &str) -> &'static s
             "tuxedo" => "奥利奥",
             "siamese" => "煤球",
             "mashu" => "麻薯",
+            "mi" => "mi",
             _ => "",
         }
     } else {
@@ -344,6 +345,7 @@ pub fn default_cat_tag_name_for_locale(cat_id: &str, locale: &str) -> &'static s
             "tuxedo" => "Oreo",
             "siamese" => "Mocha",
             "mashu" => "Mashu",
+            "mi" => "mi",
             _ => "",
         }
     }

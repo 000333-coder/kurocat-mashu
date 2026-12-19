@@ -987,7 +987,7 @@ function syncInteractCollapseUI(): void {
           : 'menu.kb_65_short';
   if (styleSummaryPillEl) {
     const modeLabel =
-      settings.catBreed === 'dafeiyu' || settings.renderMode === '2d'
+      settings.catBreed === 'dafeiyu' || settings.catBreed === 'mi' || settings.renderMode === '2d'
         ? t('menu.render_2d_short')
         : t('menu.render_3d_short');
     const extras: string[] = [];
@@ -2280,9 +2280,9 @@ async function bootstrap(): Promise<void> {
     if (ver) {
       currentAppVersion = ver;
     }
-    if (cachedUpd) {
-      cachedUpdateInfo = cachedUpd;
-    }
+    // Upstream auto-update prompt disabled for customized Mashu/mi build
+    void cachedUpd;
+    cachedUpdateInfo = null;
     if (resolvedLoc) {
       resolvedBackendLocale = resolvedLoc;
     }
@@ -2401,6 +2401,7 @@ async function bootstrap(): Promise<void> {
       { ...DEFAULT_BUILTIN_CATS[0], id: 'calico', name: '三花猫', emoji: '🌸', furColor: '#fbf7f0', accentColor: '#ff7eb3', builtin: true },
       { ...DEFAULT_BUILTIN_CATS[0], id: 'tuxedo', name: '奶牛猫', emoji: '🐄', furColor: '#1a1b1f', accentColor: '#d0d7de', builtin: true },
       { ...DEFAULT_BUILTIN_CATS[0], id: 'mashu', name: '麻薯', emoji: '🍡', furColor: '#c9ced6', accentColor: '#e5b454', builtin: true },
+      { ...DEFAULT_BUILTIN_CATS[0], id: 'mi', name: 'mi', emoji: '🍞', furColor: '#c9ced6', accentColor: '#e9a44a', builtin: true },
       { ...DEFAULT_BUILTIN_CATS[0], id: 'siamese', name: '暹罗猫', emoji: '☕', furColor: '#eee5d8', accentColor: '#c9a679', builtin: true },
       DEFAULT_BUILTIN_CATS[2],
     ];
@@ -2767,9 +2768,9 @@ async function bootstrap(): Promise<void> {
       if (Array.isArray(latestCats) && latestCats.length > 0) {
         catList = latestCats;
       }
-      if (cachedUpd) {
-        cachedUpdateInfo = cachedUpd;
-      }
+      // Upstream auto-update prompt disabled for customized Mashu/mi build
+      void cachedUpd;
+      cachedUpdateInfo = null;
       if (resolvedLoc) {
         resolvedBackendLocale = resolvedLoc;
       }
