@@ -480,6 +480,7 @@ export class KuroCatEngine {
     this.privacyMode = active;
     this.dafeiyu.onPrivacyModeChanged(active);
     if (active) {
+      this.cancelHandover();
       this.dizzyUntil = -10000;
       this.dizzyAmount = 0;
       this.tailYowlStartAt = -10000;
@@ -526,6 +527,7 @@ export class KuroCatEngine {
 
   public startTreatMode(flavor?: TreatFlavor): void {
     if (this.catBreed === 'dafeiyu') return;
+    this.cancelHandover();
     if (flavor) {
       this.treatFlavor = flavor;
     }
@@ -1193,6 +1195,7 @@ export class KuroCatEngine {
     if (next !== this.peekEdge) {
       this.peekEdge = next;
       if (next !== 'none') {
+        this.cancelHandover();
         this.peekVisualEdge = next;
         this.isCross = false;
         this.annoy = 0;
@@ -1215,6 +1218,7 @@ export class KuroCatEngine {
     if (next !== this.peekPreviewEdge) {
       this.peekPreviewEdge = next;
       if (next !== 'none') {
+        this.cancelHandover();
         this.peekVisualEdge = next;
         this.earPerkSpring.kick(1.6);
       }
@@ -2543,6 +2547,7 @@ export class KuroCatEngine {
     this.fishing2dHook = hook;
     this.fishing2dPose = null;
     if (hook) {
+      this.cancelHandover();
       this.petEnergy = 0;
       this.squintAmount = 0;
       this.chinScratchEnergy = 0;

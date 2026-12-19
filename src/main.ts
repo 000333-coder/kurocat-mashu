@@ -2244,6 +2244,7 @@ function syncMenuUI(): void {
     !draggingNow &&
     !peekingNow;
 
+  let deferred3dHandover: { next: CatSkinConfig; prev: CatSkinConfig } | null = null;
   engine?.setCatAppearance(nextCatId, activeCat);
   if (!allowHandover) {
     engine3d?.cancelHandover();
@@ -2262,14 +2263,15 @@ function syncMenuUI(): void {
     }
   } else if (
     breedChanged &&
-    active3d &&
-    engine3d &&
-    !engine3d.isContextLost() &&
     prevCatId !== 'dafeiyu' &&
     activeCat
   ) {
     engine?.cancelHandover();
-    engine3d.transitionToSkin(activeCat, prevCatSkin ?? undefined);
+    if (active3d && engine3d && !engine3d.isContextLost()) {
+      engine3d.transitionToSkin(activeCat, prevCatSkin ?? undefined);
+    } else if (prevCatSkin && isCastSkin(prevCatSkin) && isCastSkin(activeCat)) {
+      deferred3dHandover = { next: activeCat, prev: prevCatSkin };
+    }
   }
   appliedCatId = nextCatId;
   appliedCatSkin = activeCat ? { ...activeCat } : null;
@@ -2306,6 +2308,9 @@ function syncMenuUI(): void {
   catAudio.setIdlePurrEnabled(Boolean(settings.idlePurrEnabled));
   catAudio.setTypingSoundEnabled(Boolean(settings.typingSoundEnabled));
   activateRenderEngine();
+  if (deferred3dHandover && active3d && engine3d && !engine3d.isContextLost()) {
+    engine3d.transitionToSkin(deferred3dHandover.next, deferred3dHandover.prev);
+  }
   if (tailPickerOpen) syncTailPickerSelection();
   scheduleAgentBubbleLayout();
 }

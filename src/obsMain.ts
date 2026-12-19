@@ -405,7 +405,8 @@ function computeObsGamepadOn(activeCat: CatSkinConfig | undefined): boolean {
 function wantsObs3D(activeCat: CatSkinConfig | undefined, mode: ObsRenderMode): boolean {
   return mode === '3d' &&
     !webglBlocked &&
-    activeCat?.id !== 'dafeiyu';
+    activeCat?.id !== 'dafeiyu' &&
+    activeCat?.id !== 'mi';
 }
 
 function syncObs3D(
@@ -538,7 +539,7 @@ function applyState(): void {
   const allowObsHandover = currentSettings.laoWuHandover !== false && !privacyActive;
 
   engine.setCatAppearance(nextObsId, activeCat);
-  if (!allowObsHandover || mode !== '3d' || nextObsId === 'dafeiyu' || webglBlocked) {
+  if (!allowObsHandover || mode !== '3d' || nextObsId === 'dafeiyu' || nextObsId === 'mi' || webglBlocked) {
     engine3d?.cancelHandover();
   } else if (
     obsBreedChanged &&

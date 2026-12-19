@@ -130,14 +130,39 @@ pub fn detect_system_locale() -> &'static str {
 
     for env_key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(val) = std::env::var(env_key) {
-            if !val.trim().is_empty() && !val.eq_ignore_ascii_case("C") && !val.eq_ignore_ascii_case("POSIX") {
-                return resolve_locale_tag(&val);
+            let trimmed = val.trim();
+            let base = trimmed
+                .split('.')
+                .next()
+                .unwrap_or(trimmed)
+                .split('@')
+                .next()
+                .unwrap_or(trimmed);
+            if !base.is_empty()
+                && !base.eq_ignore_ascii_case("C")
+                && !base.eq_ignore_ascii_case("POSIX")
+            {
+                return resolve_locale_tag(trimmed);
             }
         }
     }
 
     #[cfg(target_os = "macos")]
     {
+        if let Ok(out) = std::process::Command::new("/usr/bin/defaults")
+            .args(["read", "-g", "AppleLanguages"])
+            .output()
+        {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout);
+                for line in raw.lines() {
+                    let clean = line.trim().trim_matches(|c| c == '"' || c == ',' || c == '(' || c == ')').trim();
+                    if !clean.is_empty() {
+                        return resolve_locale_tag(clean);
+                    }
+                }
+            }
+        }
         if let Ok(out) = std::process::Command::new("/usr/bin/defaults")
             .args(["read", "-g", "AppleLocale"])
             .output()
