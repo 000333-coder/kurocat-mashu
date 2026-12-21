@@ -65,51 +65,82 @@ interface MiSprites {
 const SPRITE_W = 512;
 const SPRITE_H = 670;
 const SPRITE_ASPECT = SPRITE_W / SPRITE_H;
-// Normalized eye & head anchor in idle.webp:
-// Left eye: (191.6, 189.6), Right eye: (321.0, 190.1), Head center ~ (256, 208)
+// Normalized eye & head anchor in idle.webp (512x670):
+// Measured pixel-exact iris bounds:
+// Left eye:  x=[170..216], y=[164..205.5], pupil center (193.5, 184.5)
+// Right eye: x=[296..341], y=[164..205.5], pupil center (317.8, 184.8)
 const HEAD_ANCHOR_Y_FRAC = 0.282;
 
-const MI_EYES = [
+interface MiEyeSpec {
+  side: -1 | 1;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  pupilRx: number;
+  pupilRy: number;
+  hlX: number;
+  hlY: number;
+  pts: ReadonlyArray<readonly [number, number]>;
+}
+
+const MI_EYES: readonly MiEyeSpec[] = [
   {
-    side: -1 as const,
-    cx: 191.6,
-    cy: 189.6,
-    rx: 22.0,
-    ry: 16.4,
-    // Natural feline almond eye contour on 512x670 space
+    side: -1,
+    cx: 193.2,
+    cy: 184.6,
+    rx: 23.0,
+    ry: 20.8,
+    pupilRx: 10.2,
+    pupilRy: 13.8,
+    hlX: 193.0,
+    hlY: 174.6,
+    // Pixel-verified inner feline eye opening on 512x670 idle.webp & eat.webp
     pts: [
-      [168.0, 189.5],
-      [174.5, 178.5],
-      [186.0, 173.2],
-      [199.5, 174.2],
-      [210.5, 181.2],
-      [214.5, 191.5],
-      [208.5, 200.5],
-      [196.5, 205.5],
-      [182.5, 204.2],
-      [172.0, 197.8],
-    ] as ReadonlyArray<readonly [number, number]>,
+      [170.2, 188.0],
+      [173.2, 174.8],
+      [183.2, 165.8],
+      [195.5, 164.0],
+      [207.2, 170.5],
+      [214.8, 182.0],
+      [215.2, 193.8],
+      [206.8, 202.2],
+      [194.2, 205.4],
+      [181.0, 203.2],
+      [172.8, 197.2],
+    ],
   },
   {
-    side: 1 as const,
-    cx: 321.0,
-    cy: 190.1,
-    rx: 22.0,
-    ry: 16.4,
+    side: 1,
+    cx: 318.2,
+    cy: 184.9,
+    rx: 23.0,
+    ry: 20.8,
+    pupilRx: 10.2,
+    pupilRy: 13.8,
+    hlX: 311.6,
+    hlY: 175.4,
     pts: [
-      [298.0, 191.8],
-      [302.0, 181.5],
-      [313.0, 174.5],
-      [326.5, 173.5],
-      [338.0, 178.8],
-      [344.5, 189.8],
-      [340.5, 198.2],
-      [330.0, 204.6],
-      [316.0, 205.8],
-      [304.0, 200.8],
-    ] as ReadonlyArray<readonly [number, number]>,
+      [296.2, 192.8],
+      [297.2, 181.0],
+      [304.8, 170.0],
+      [316.5, 164.0],
+      [328.8, 165.8],
+      [338.2, 174.8],
+      [341.2, 187.6],
+      [338.8, 196.8],
+      [330.6, 202.8],
+      [318.0, 205.4],
+      [305.0, 201.8],
+    ],
   },
 ];
+
+interface CachedIrisPatch {
+  canvas: HTMLCanvasElement;
+  originX: number;
+  originY: number;
+}
 
 function evalCubic(p0: number, p1: number, p2: number, p3: number, t: number): number {
   const m = 1 - t;
@@ -129,6 +160,7 @@ function evalCubicDeriv(p0: number, p1: number, p2: number, p3: number, t: numbe
 export class MiRenderer {
   private sprites: MiSprites | null = null;
   private pawTrimCanvas: HTMLCanvasElement | null = null;
+  private irisPatches: CachedIrisPatch[] | null = null;
 
   public ensureSprites(): MiSprites {
     if (this.sprites) return this.sprites;
@@ -157,6 +189,165 @@ export class MiRenderer {
     }
     this.sprites = null;
     this.pawTrimCanvas = null;
+    this.irisPatches = null;
+  }
+
+  /**
+   * Build a 1:1 photographic pupil-free amber iris patch for each eye directly from
+   * idle.webp once after image load. Preserves real lens grain, feline eyeliner, and
+   * top-to-bottom upper-lid lighting while seamlessly removing the static pupil/catchlight.
+   */
+  private ensureIrisPatches(idleImg: HTMLImageElement): CachedIrisPatch[] | null {
+    if (this.irisPatches) return this.irisPatches;
+    if (!idleImg.complete || idleImg.naturalWidth === 0) return null;
+
+    const PATCH_W = 64;
+    const PATCH_H = 60;
+    const halfW = PATCH_W / 2;
+    const halfH = PATCH_H / 2;
+    const patches: CachedIrisPatch[] = [];
+
+    for (const e of MI_EYES) {
+      const originX = Math.round(e.cx) - halfW;
+      const originY = Math.round(e.cy) - halfH;
+      const c = document.createElement('canvas');
+      c.width = PATCH_W;
+      c.height = PATCH_H;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      if (!g) return null;
+      g.drawImage(idleImg, originX, originY, PATCH_W, PATCH_H, 0, 0, PATCH_W, PATCH_H);
+
+      const imgData = g.getImageData(0, 0, PATCH_W, PATCH_H);
+      const data = imgData.data;
+
+      // Sample genuine golden-amber iris pixels per row (left & right bands outside the pupil)
+      const rowL = new Float32Array(PATCH_H * 4);
+      const rowR = new Float32Array(PATCH_H * 4);
+      const rowAll = new Float32Array(PATCH_H * 4);
+
+      for (let py = 0; py < PATCH_H; py++) {
+        const sy = originY + py;
+        const dy = sy - e.cy;
+        for (let px = 0; px < PATCH_W; px++) {
+          const sx = originX + px;
+          const dx = sx - e.cx;
+          const inEye = (dx * dx) / (21 * 21) + (dy * dy) / (19.5 * 19.5);
+          if (inEye > 0.96) continue;
+          const inPupil = (dx * dx) / (13.4 * 13.4) + (dy * dy) / (17.2 * 17.2);
+          if (inPupil < 0.95) continue;
+
+          const idx = (py * PATCH_W + px) * 4;
+          const r = data[idx];
+          const gr = data[idx + 1];
+          const b = data[idx + 2];
+          // Genuine amber iris pixel (warm gold, not dark shadow/eyeliner and not white catchlight)
+          if (r > 92 && r < 245 && r - b > 30 && gr - b > 12) {
+            const base = py * 4;
+            rowAll[base] += r;
+            rowAll[base + 1] += gr;
+            rowAll[base + 2] += b;
+            rowAll[base + 3] += 1;
+            if (dx < 0) {
+              rowL[base] += r;
+              rowL[base + 1] += gr;
+              rowL[base + 2] += b;
+              rowL[base + 3] += 1;
+            } else {
+              rowR[base] += r;
+              rowR[base + 1] += gr;
+              rowR[base + 2] += b;
+              rowR[base + 3] += 1;
+            }
+          }
+        }
+      }
+
+      // Helper to resolve smooth per-row iris RGB (falling back to nearest valid row)
+      const getRowColor = (
+        arr: Float32Array,
+        py: number,
+        fallback: Float32Array,
+      ): [number, number, number] => {
+        const b = py * 4;
+        if (arr[b + 3] >= 2) {
+          return [arr[b] / arr[b + 3], arr[b + 1] / arr[b + 3], arr[b + 2] / arr[b + 3]];
+        }
+        if (fallback[b + 3] >= 2) {
+          return [
+            fallback[b] / fallback[b + 3],
+            fallback[b + 1] / fallback[b + 3],
+            fallback[b + 2] / fallback[b + 3],
+          ];
+        }
+        for (let dist = 1; dist < PATCH_H; dist++) {
+          for (const cand of [py + dist, py - dist]) {
+            if (cand >= 0 && cand < PATCH_H && fallback[cand * 4 + 3] >= 2) {
+              const cb = cand * 4;
+              const n = fallback[cb + 3];
+              // Gently darken rows above top-most iris band to match upper-lid shadow
+              const shade = py < cand ? Math.max(0.62, 1 - (cand - py) * 0.055) : 1.0;
+              return [(fallback[cb] / n) * shade, (fallback[cb + 1] / n) * shade, (fallback[cb + 2] / n) * shade];
+            }
+          }
+        }
+        return [198, 136, 36];
+      };
+
+      // Smoothly inpaint ONLY the central pupil & specular highlight with row-matched real iris color
+      for (let py = 0; py < PATCH_H; py++) {
+        const sy = originY + py;
+        const dy = sy - e.cy;
+        const [lr, lg, lb] = getRowColor(rowL, py, rowAll);
+        const [rr, rg, rb] = getRowColor(rowR, py, rowAll);
+
+        for (let px = 0; px < PATCH_W; px++) {
+          const sx = originX + px;
+          const dx = sx - e.cx;
+          const d = Math.hypot(dx / 13.2, dy / 17.2);
+          if (d >= 1.22) continue;
+
+          const idx = (py * PATCH_W + px) * 4;
+          const origR = data[idx];
+          const origG = data[idx + 1];
+          const origB = data[idx + 2];
+
+          // Smooth radial feather fully covering the dark pupil & its anti-aliased edge
+          let w = 0;
+          if (d <= 0.94) {
+            w = 1;
+          } else {
+            const t = (1.22 - d) / (1.22 - 0.94);
+            w = t * t * (3 - 2 * t);
+          }
+          // Only preserve genuinely bright golden iris pixels in the outer feather zone
+          if (d > 0.96 && origR > 132 && origG > 86 && origR - origB > 38) {
+            w *= 0.35;
+          }
+          if (w <= 0.005) continue;
+
+          // Interpolate horizontally between left and right real iris bands at this exact y
+          const hx = Math.max(0, Math.min(1, (dx + 14) / 28));
+          // Slight warm golden glow toward inner iris ring (matches real feline iris optics)
+          const innerBoost = 1 + (1 - Math.min(1, d)) * 0.05;
+          // Subtle deterministic photographic grain so fill never looks flat
+          const grain = (((px * 73 + py * 139) % 11) - 5) * 0.9;
+
+          const fillR = Math.max(0, Math.min(255, (lr * (1 - hx) + rr * hx) * innerBoost + grain));
+          const fillG = Math.max(0, Math.min(255, (lg * (1 - hx) + rg * hx) * innerBoost + grain * 0.8));
+          const fillB = Math.max(0, Math.min(255, (lb * (1 - hx) + rb * hx) * innerBoost + grain * 0.4));
+
+          data[idx] = Math.round(origR * (1 - w) + fillR * w);
+          data[idx + 1] = Math.round(origG * (1 - w) + fillG * w);
+          data[idx + 2] = Math.round(origB * (1 - w) + fillB * w);
+        }
+      }
+
+      g.putImageData(imgData, 0, 0);
+      patches.push({ canvas: c, originX, originY });
+    }
+
+    this.irisPatches = patches;
+    return patches;
   }
 
   private traceClosedSpline(
@@ -179,128 +370,101 @@ export class MiRenderer {
 
   /**
    * Realistic feline amber-gold Live2D eye gaze layer on the 512x670 sprite space.
-   * Crossfades seamlessly from 100% original photographic pixels at rest to smooth
-   * live pupil/iris tracking when looking toward the mouse, keys, bobber, or treat.
+   * Uses a real photographic pupil-free iris patch sampled from idle.webp inside the
+   * pixel-exact eye opening so the amber iris ALWAYS fills the entire eye socket
+   * (zero dark gap under the upper lid, zero fake black outline, zero double-pupil ghosting).
    */
   private renderLiveAmberEyes(
     ctx: CanvasRenderingContext2D,
+    idleImg: HTMLImageElement,
     lookX: number,
     lookY: number,
     dilateBoost: number,
+    isEat: boolean,
   ): void {
-    // eyeLookX / eyeLookY are normalized [-1.05..1.05]; map cleanly into 512x670 sprite pixels
-    const gx = Math.max(-7.5, Math.min(7.5, lookX * 6.8));
-    const gy = Math.max(-5.2, Math.min(5.2, lookY * 4.8));
-    const mag = Math.hypot(gx, gy);
-    const alpha = Math.max(0, Math.min(1, (mag - 0.35) / 1.9));
-    if (alpha <= 0.02) return;
+    const patches = this.ensureIrisPatches(idleImg);
+    if (!patches) return;
 
-    ctx.save();
-    ctx.globalAlpha *= alpha;
+    // Gentle, natural feline gaze travel in 512x670 sprite pixels (stays comfortably inside iris)
+    const gx = Math.max(-5.4, Math.min(5.4, lookX * 4.9));
+    const gy = Math.max(-3.2, Math.min(3.6, lookY * 3.4));
+    const dil = 1 + Math.max(0, Math.min(0.22, dilateBoost * 0.16 + (isEat ? 0.08 : 0)));
 
-    for (const e of MI_EYES) {
+    for (let i = 0; i < MI_EYES.length; i++) {
+      const e = MI_EYES[i];
+      const patch = patches[i];
+
       ctx.save();
       this.traceClosedSpline(ctx, e.pts);
       ctx.clip();
 
-      // 1) Deep outer shadowed rim / warm sclera edge
-      const bgGrad = ctx.createRadialGradient(
-        e.cx + gx * 0.25,
-        e.cy + gy * 0.25,
-        4,
-        e.cx,
-        e.cy,
-        e.rx * 1.15,
-      );
-      bgGrad.addColorStop(0.0, '#3a2408');
-      bgGrad.addColorStop(0.7, '#221506');
-      bgGrad.addColorStop(1.0, '#120b04');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(e.cx - e.rx - 4, e.cy - e.ry - 4, (e.rx + 4) * 2, (e.ry + 4) * 2);
+      // 1) 100% opaque real photographic pupil-free amber iris — fills the full eye socket
+      ctx.drawImage(patch.canvas, patch.originX, patch.originY);
 
-      // 2) Luminous realistic amber-gold feline iris following gaze
-      const icx = e.cx + gx;
-      const icy = e.cy + gy;
-      const irx = e.rx * 0.86;
-      const iry = e.ry * 0.94;
+      // 2) Soft photorealistic feline almond-oval pupil (100% opaque core + optical soft rim)
+      const pcx = e.cx + gx;
+      const pcy = e.cy + gy;
+      const prx = e.pupilRx * dil;
+      const pry = e.pupilRy * Math.min(1.14, dil);
 
-      const irisGrad = ctx.createRadialGradient(
-        icx,
-        icy + iry * 0.14,
-        irx * 0.18,
-        icx,
-        icy,
-        irx * 1.02,
-      );
-      irisGrad.addColorStop(0.0, '#f0b83a');
-      irisGrad.addColorStop(0.46, '#df9a20');
-      irisGrad.addColorStop(0.78, '#b56e0c');
-      irisGrad.addColorStop(0.95, '#683a06');
-      irisGrad.addColorStop(1.0, '#2a1804');
-      ctx.fillStyle = irisGrad;
+      // Subtle warm golden inner iris sheen around pupil edge
+      const glowGrad = ctx.createRadialGradient(pcx, pcy + 2.0, prx * 0.85, pcx, pcy, prx * 1.65);
+      glowGrad.addColorStop(0.0, 'rgba(255, 226, 138, 0.18)');
+      glowGrad.addColorStop(1.0, 'rgba(255, 226, 138, 0.0)');
+      ctx.fillStyle = glowGrad;
       ctx.beginPath();
-      ctx.ellipse(icx, icy, irx, iry, 0, 0, Math.PI * 2);
+      ctx.ellipse(pcx, pcy, prx * 1.65, pry * 1.35, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Warm golden lower bounce crescent inside iris (matches reference studio lighting!)
-      ctx.fillStyle = 'rgba(255, 224, 118, 0.42)';
+      // Draw soft-edged vertical-almond pupil matching real camera depth-of-field
+      ctx.save();
+      ctx.translate(pcx, pcy);
+      ctx.scale(prx * 1.13, pry * 1.1);
+      const pupilGrad = ctx.createRadialGradient(0, 0, 0.0, 0, 0, 1.0);
+      pupilGrad.addColorStop(0.0, '#070607');
+      pupilGrad.addColorStop(0.76, '#0a090a');
+      pupilGrad.addColorStop(0.89, 'rgba(18, 12, 8, 0.86)');
+      pupilGrad.addColorStop(1.0, 'rgba(42, 26, 8, 0.0)');
+      ctx.fillStyle = pupilGrad;
       ctx.beginPath();
-      ctx.ellipse(icx, icy + iry * 0.36, irx * 0.64, iry * 0.36, 0, 0, Math.PI * 2);
+      ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
 
-      // Subtle radial iris fibers
-      ctx.strokeStyle = 'rgba(135, 76, 8, 0.22)';
-      ctx.lineWidth = 1.0;
-      for (let k = 0; k < 12; k++) {
-        const ang = (k / 12) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(icx + Math.cos(ang) * irx * 0.42, icy + Math.sin(ang) * iry * 0.42);
-        ctx.lineTo(icx + Math.cos(ang) * irx * 0.92, icy + Math.sin(ang) * iry * 0.92);
-        ctx.stroke();
-      }
-
-      // 3) Feline almond-round pupil (dilates gently when curious/excited/eating)
-      const pcx = icx + gx * 0.18;
-      const pcy = icy + gy * 0.16;
-      const dil = 1 + Math.max(0, Math.min(0.28, dilateBoost * 0.26));
-      const prx = irx * 0.46 * dil;
-      const pry = iry * 0.58 * Math.min(1.18, dil);
-      ctx.fillStyle = '#0c0b0c';
-      ctx.beginPath();
-      ctx.ellipse(pcx, pcy, prx, pry, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4) Soft upper-eyelid shadow across top of iris for photorealistic depth
-      const lidShadow = ctx.createLinearGradient(0, e.cy - e.ry - 1, 0, e.cy - 2);
-      lidShadow.addColorStop(0.0, 'rgba(12, 10, 10, 0.64)');
-      lidShadow.addColorStop(0.55, 'rgba(16, 12, 10, 0.24)');
-      lidShadow.addColorStop(1.0, 'rgba(16, 12, 10, 0.0)');
+      // 3) Fixed soft upper-eyelid cast shadow (anchored to eyelid, NOT pupil, for 3D socket depth)
+      const lidShadow = ctx.createLinearGradient(0, e.cy - 21.5, 0, e.cy - 7.5);
+      lidShadow.addColorStop(0.0, 'rgba(12, 9, 6, 0.42)');
+      lidShadow.addColorStop(0.5, 'rgba(16, 12, 8, 0.14)');
+      lidShadow.addColorStop(1.0, 'rgba(16, 12, 8, 0.0)');
       ctx.fillStyle = lidShadow;
-      ctx.fillRect(e.cx - e.rx - 4, e.cy - e.ry - 4, (e.rx + 4) * 2, e.ry + 6);
+      ctx.fillRect(e.cx - 26, e.cy - 23, 52, 18);
 
-      // 5) Twin studio specular catchlights (matches idle.webp top-left reflection!)
-      const hlX = icx - irx * 0.34;
-      const hlY = icy - iry * 0.36;
-      ctx.fillStyle = 'rgba(255, 253, 248, 0.96)';
+      // 4) Real studio softbox catchlight (tracks smoothly across upper-left of pupil)
+      const hlX = e.hlX + gx * 0.48;
+      const hlY = e.hlY + gy * 0.36;
+      const hlR = isEat ? 4.4 : 3.2;
+      const hlGrad = ctx.createRadialGradient(hlX, hlY, hlR * 0.22, hlX, hlY, hlR);
+      hlGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+      hlGrad.addColorStop(0.55, 'rgba(255, 253, 248, 0.86)');
+      hlGrad.addColorStop(1.0, 'rgba(255, 250, 240, 0.0)');
+      ctx.fillStyle = hlGrad;
       ctx.beginPath();
-      ctx.ellipse(hlX, hlY, 3.6, 2.9, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(hlX, hlY, hlR * 1.08, hlR * 0.92, -0.25, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(255, 246, 224, 0.52)';
+      // Tiny secondary lower-right studio bounce reflection
+      const hl2X = pcx + prx * 0.56;
+      const hl2Y = pcy + pry * 0.44;
+      const hl2Grad = ctx.createRadialGradient(hl2X, hl2Y, 0.2, hl2X, hl2Y, 1.9);
+      hl2Grad.addColorStop(0.0, 'rgba(255, 246, 224, 0.44)');
+      hl2Grad.addColorStop(1.0, 'rgba(255, 246, 224, 0.0)');
+      ctx.fillStyle = hl2Grad;
       ctx.beginPath();
-      ctx.arc(icx + irx * 0.36, icy + iry * 0.28, 1.6, 0, Math.PI * 2);
+      ctx.arc(hl2X, hl2Y, 1.9, 0, Math.PI * 2);
       ctx.fill();
-
-      // Crisp dark feline eyeliner rim along outer contour
-      this.traceClosedSpline(ctx, e.pts);
-      ctx.strokeStyle = 'rgba(16, 14, 14, 0.82)';
-      ctx.lineWidth = 3.2;
-      ctx.stroke();
 
       ctx.restore();
     }
-
-    ctx.restore();
   }
 
   /**
@@ -380,7 +544,7 @@ export class MiRenderer {
       ctx.translate(spriteLeft, spriteTop);
       ctx.scale(drawW / SPRITE_W, drawH / SPRITE_H);
       const dilate = Math.max(p.curiousAmount, p.treatActive ? 0.65 : 0);
-      this.renderLiveAmberEyes(ctx, p.eyeLookX, p.eyeLookY, dilate);
+      this.renderLiveAmberEyes(ctx, idleImg, p.eyeLookX, p.eyeLookY, dilate, exprKey === 'eat');
       ctx.restore();
     }
 
